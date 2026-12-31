@@ -8,3 +8,4 @@ secrets.json
 installation-secret
 .local/
 .DS_Store
+/worker-configuration.d.ts

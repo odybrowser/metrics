@@ -1,7 +1,11 @@
+import { isRecord, type AnalyticsEvent } from "./schema";
+
+type Destination = { host: string; token: string };
+
 const LIBRARY = "ody-metrics/1";
 const encoder = new TextEncoder();
 
-export async function pseudonym(installation, secret) {
+export async function pseudonym(installation: string, secret: string) {
   const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, [
     "sign",
   ]);
@@ -9,7 +13,7 @@ export async function pseudonym(installation, secret) {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export function capture(events, distinctId, env, now) {
+export function capture(events: AnalyticsEvent[], distinctId: string, destination: Destination, now: number) {
   const sentAt = new Date(now).toISOString();
   const batch = events.map((event) => ({
     event: event.name,
@@ -25,11 +29,11 @@ export function capture(events, distinctId, env, now) {
       $geoip_disable: true,
     },
   }));
-  return new Request(new URL("/i/v1/analytics/events", env.POSTHOG_HOST), {
+  return new Request(new URL("/i/v1/analytics/events", destination.host), {
     method: "POST",
     redirect: "manual",
     headers: {
-      Authorization: `Bearer ${env.POSTHOG_TOKEN}`,
+      Authorization: `Bearer ${destination.token}`,
       "Content-Type": "application/json",
       "User-Agent": LIBRARY,
       "PostHog-Sdk-Info": LIBRARY,
@@ -43,9 +47,14 @@ export function capture(events, distinctId, env, now) {
 
 const SETTLED = ["ok", "warning", "drop"];
 
-export async function isSettled(response, events) {
+export async function isSettled(response: Response, events: AnalyticsEvent[]) {
   if (response.status !== 200) return false;
-  const results = (await response.json().catch(() => null))?.results;
-  if (typeof results !== "object" || results === null || Array.isArray(results)) return false;
-  return events.every((event) => Object.hasOwn(results, event.id) && SETTLED.includes(results[event.id]?.result));
+  const body = await response.json<unknown>().catch(() => null);
+  if (!isRecord(body) || !isRecord(body.results)) return false;
+  const { results } = body;
+  return events.every(({ id }) => {
+    if (!Object.hasOwn(results, id)) return false;
+    const entry = results[id];
+    return isRecord(entry) && typeof entry.result === "string" && SETTLED.includes(entry.result);
+  });
 }

@@ -26,7 +26,7 @@ See the [BSD 3-Clause license](LICENSE).
 [usage data page](https://github.com/odybrowser/ody/blob/main/docs/features/usage-data/README.md#what-is-sent) shows.
 
 1. Limits requests by address, 30 a minute.
-2. Checks the body against `src/schema.js`. An unknown event, property,
+2. Checks the body against `src/schema.ts`. An unknown event, property,
    value or key at any level refuses the whole request, as does a day more
    than 14 days old or more than one day ahead. An event name has to be a
    string that is one of the six names themselves, so an array, a number
@@ -157,9 +157,21 @@ schedule.
 
 ## Run it locally
 
-Run commands from this repository's root with Node.js 24 and npm.
-Check the bundle without uploading anything with
-`npx wrangler@4 deploy --dry-run`.
+From the repository root, use Node.js 24 and npm.
+
+```sh
+npm ci
+npm run check
+npx wrangler deploy --dry-run
+```
+
+`npm run check` generates the Worker runtime and binding types from
+`wrangler.jsonc` and runs TypeScript in strict mode without emitting
+JavaScript. Run it after cloning or changing bindings to refresh the
+ignored `worker-configuration.d.ts` file for your editor.
+
+Wrangler bundles `src/index.ts` directly for local development and
+deployment. The dry run checks the bundle without uploading anything.
 
 For local development, use a mock PostHog service on port 8799.
 Create a new `.dev.vars` only if one does not already exist.
@@ -167,7 +179,7 @@ Use fake values and keep production secrets in Cloudflare.
 
 ```sh
 printf 'POSTHOG_HOST=http://127.0.0.1:8799\nPOSTHOG_TOKEN=phc_local_fake\nINSTALLATION_SECRET=local-fake\n' > .dev.vars
-npx wrangler@4 dev --local --port 8798
+npx wrangler dev --local --port 8798
 ```
 
 `.dev.vars` is ignored by git. Point `POSTHOG_HOST` at a stand-in to see
@@ -221,10 +233,12 @@ first-time setup and the separate decision to enable reporting in Ody.
    `--secrets-file` option using a protected JSON file outside the checkout.
 
    ```sh
-   npx wrangler@4 whoami
-   npx wrangler@4 secret list
-   npx wrangler@4 deploy --dry-run
-   npx wrangler@4 deploy
+   npm ci
+   npm run check
+   npx wrangler whoami
+   npx wrangler secret list
+   npx wrangler deploy --dry-run
+   npx wrangler deploy
    ```
 
 **Smoke check**
@@ -251,7 +265,7 @@ first-time setup and the separate decision to enable reporting in Ody.
 
 **Rollback**
 
-- Stop delivery now: `npx wrangler@4 delete`, or remove the custom domain.
+- Stop delivery now: `npx wrangler delete`, or remove the custom domain.
   Each app keeps at most 100 events for at most seven days, retries with a
   delay that grows to six hours and then drops them.
 - Stop collection: publish a release built without
