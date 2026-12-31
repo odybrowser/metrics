@@ -1,3 +1,10 @@
 .wrangler/
 .dev.vars
 node_modules/
+.dev.vars.*
+.env
+.env.*
+secrets.json
+installation-secret
+.local/
+.DS_Store

@@ -1,18 +1,29 @@
 # Ody metrics Worker
 
-The Cloudflare Worker that receives Ody's
-[usage data](../docs/features/usage-data/README.md) at
-`metrics.odybrowser.com` and passes it to PostHog. It stores nothing.
+When reporting is enabled, [Ody](https://github.com/odybrowser/ody) sends
+[usage reports](https://github.com/odybrowser/ody/blob/main/docs/features/usage-data/README.md)
+to `metrics.odybrowser.com`. This Cloudflare Worker validates each batch,
+limits requests, replaces the installation ID with a keyed hash, and
+forwards the result to PostHog. The Worker has no event database.
 
-**It is not deployed.** Nothing in this folder has run on Cloudflare or
-sent an event to PostHog. Everything below about them comes from their
-documentation, read on 2026-12-30, and from a local run against a stand-in.
+**Deployment status · 2026-12-31 UTC**
+
+The Worker is live. Only synthetic reports were used to verify it.
+Ody releases require a separate build setting to turn on reporting.
+Pushing to this repository does not deploy the Worker.
+
+[Run locally](#run-it-locally) · [Deploy](#operator-checklist) ·
+[Verification](#verification) · [Dashboard queries](#dashboard-queries)
+
+The initial source and its history come from
+[Ody at 79aad54](https://github.com/odybrowser/ody/tree/79aad544784f8edd8ff8d04054d7ea56ff32df55/metrics).
+See the [BSD 3-Clause license](LICENSE).
 
 ## What it does
 
 `POST /v1/events` with `Content-Type: application/json`, at most 8 KB and
 20 events. The body is the one the
-[usage data page](../docs/features/usage-data/README.md#what-is-sent) shows.
+[usage data page](https://github.com/odybrowser/ody/blob/main/docs/features/usage-data/README.md#what-is-sent) shows.
 
 1. Limits requests by address, 30 a minute.
 2. Checks the body against `src/schema.js`. An unknown event, property,
@@ -134,20 +145,27 @@ nothing.
 
 | Secret | Value |
 | --- | --- |
-| `POSTHOG_HOST` | `https://us.i.posthog.com` or `https://eu.i.posthog.com`. The region is not chosen yet |
+| `POSTHOG_HOST` | `https://us.i.posthog.com` for the Ody project in the US |
 | `POSTHOG_TOKEN` | The project token, `phc_…`. It can write events and read nothing |
 | `INSTALLATION_SECRET` | 32 random bytes: `openssl rand -hex 32`. Keep a copy in the password manager |
 
 `INSTALLATION_SECRET` is what makes `distinct_id` useless outside PostHog
 and stable inside it. Changing or losing it gives every installation a new
-`distinct_id`: counts of unique installations double for the periods that
+`distinct_id`: counts can include the same installation twice for periods that
 span the change, and retention breaks there. Do not rotate it on a
 schedule.
 
 ## Run it locally
 
+Run commands from this repository's root with Node.js 24 and npm.
+Check the bundle without uploading anything with
+`npx wrangler@4 deploy --dry-run`.
+
+For local development, use a mock PostHog service on port 8799.
+Create a new `.dev.vars` only if one does not already exist.
+Use fake values and keep production secrets in Cloudflare.
+
 ```sh
-cd metrics
 printf 'POSTHOG_HOST=http://127.0.0.1:8799\nPOSTHOG_TOKEN=phc_local_fake\nINSTALLATION_SECRET=local-fake\n' > .dev.vars
 npx wrangler@4 dev --local --port 8798
 ```
@@ -171,50 +189,55 @@ curl -i http://127.0.0.1:8798/v1/events -H 'Content-Type: application/json' -d '
 
 ## Operator checklist
 
-Nothing here has been done. Work through it in order, and do not build a
-release with an endpoint before the last step.
+For a routine update, verify the Cloudflare account and the existing
+`ody-metrics` secrets, then deploy from the repository root. Reuse the
+existing installation secret across releases. The checklist also covers
+first-time setup and the separate decision to enable reporting in Ody.
 
 **PostHog**
 
-1. Create the project in the chosen region. Record the region, the plan's
+1. Use the existing Ody project in PostHog US. Record the region, the plan's
    event retention and who has access on the
-   [usage data page](../docs/features/usage-data/README.md#not-settled-yet).
+   [usage data page](https://github.com/odybrowser/ody/blob/main/docs/features/usage-data/README.md#not-settled-yet).
 2. Project settings: turn on **Discard client IP data**. Disable the GeoIP
    transformation. Leave autocapture, session replay, heatmaps, surveys and
    exception capture off: the Worker sends none of them and no web snippet
    is installed anywhere.
 3. Set the project's time zone to UTC, so a day in a chart is the app's
    day.
-4. Copy the project token. Create no personal API key for the Worker.
+4. For initial setup, use the project token. The Worker needs no personal API key.
 
 **Cloudflare**
 
 5. Confirm `odybrowser.com` is a zone in the account. The custom domain in
    `wrangler.jsonc` creates the DNS record and certificate for
    `metrics.odybrowser.com` on deploy.
-6. If the account already uses rate limit namespaces `4101` or `4102`,
-   change them in `wrangler.jsonc`.
+6. Verify that only `ody-metrics` uses rate limit namespaces `4101` and `4102`.
 7. Check what the zone logs: Logpush jobs, Log Explorer and any analytics
    that keep client addresses. Record it on the usage data page.
-8. Set the secrets and deploy.
+8. Check the target account, the three [secret names](#settings) and the
+   bundle before deploying. Stop if the account or secrets differ.
+   For a first deployment, provide all three secrets via Wrangler's
+   `--secrets-file` option using a protected JSON file outside the checkout.
 
    ```sh
-   cd metrics
+   npx wrangler@4 whoami
+   npx wrangler@4 secret list
+   npx wrangler@4 deploy --dry-run
    npx wrangler@4 deploy
-   npx wrangler@4 secret put POSTHOG_HOST
-   npx wrangler@4 secret put POSTHOG_TOKEN
-   npx wrangler@4 secret put INSTALLATION_SECRET
    ```
 
 **Smoke check**
 
 9. Send the `curl` request above to
    `https://metrics.odybrowser.com/v1/events` with a new random
-   `installation` and `id`. Expect 202. A 502 means PostHog refused the
+   `installation` and `id`. Set `app_version` to `0.0.0` and `app_build` to `0`
+   so dashboards can exclude the check. Expect 202. A 502 means PostHog refused the
    Worker's request: check the token and the host.
 10. Find the event in PostHog's activity view. Check that `distinct_id` is
     64 hex characters and not the UUID you sent, that it has no `$ip` and no
-    `$geoip_*` property, and that no person profile was created.
+    location properties, and that no person profile was created. The
+    `$geoip_disable` flag is expected.
 11. Send it again and confirm one event remains after PostHog's merge. Send
     a body with an extra key and expect 400. Send a `GET` and expect 405.
 12. Delete the test events, or filter that `distinct_id` out of the
@@ -223,8 +246,8 @@ release with an endpoint before the last step.
 **Disclosure**
 
 13. Fill in every point under
-    [Not settled yet](../docs/features/usage-data/README.md#not-settled-yet),
-    then follow that page's [rollout](../docs/features/usage-data/README.md#rollout).
+    [Not settled yet](https://github.com/odybrowser/ody/blob/main/docs/features/usage-data/README.md#not-settled-yet),
+    then follow that page's [rollout](https://github.com/odybrowser/ody/blob/main/docs/features/usage-data/README.md#rollout).
 
 **Rollback**
 
@@ -250,10 +273,10 @@ is nothing to look up: the app deletes it when usage data is turned off.
 
 ## Dashboard queries
 
-PostHog SQL. They were written from PostHog's SQL reference and have not
-run against a project, since none exists. Each counts an installation
-once, by `DISTINCT distinct_id` or by one row for each installation, so a
-duplicate that PostHog has not merged yet changes nothing.
+These PostHog SQL examples still need validation against the live project.
+Exclude synthetic reports (version `0.0.0`, build `0`) from each event
+source before using the results for product decisions. Count each
+installation once per period to avoid counting retries twice.
 
 Daily, weekly and monthly active installations. Weeks start on Monday, as
 the app's do.
@@ -403,6 +426,15 @@ ORDER BY week
 - **Anyone can post a valid body.** The endpoint is public and the app
   holds no secret. The schema and the limits bound what a forger can add:
   counts of allowed events under invented installations, and nothing else.
-- **Not checked:** a deployed Worker, real PostHog ingestion and its merge
-  of duplicates, the project settings, and Cloudflare's own limiter. The
-  smoke check is where they get checked.
+
+## Verification
+
+On 2026-12-31 UTC, two synthetic active days for one installation
+reached PostHog through the production Worker. Replaying the same event
+left one row for its UUID. Both events carried the expected keyed hash,
+no client IP or location fields, and no matching person profile. The
+Worker rejected a batch with an extra field with HTTP 400.
+
+The production GET response, rate-limit enforcement, and Cloudflare
+account and zone log settings remain unverified. The Worker configuration
+disables observability, Logpush and preview URLs.
